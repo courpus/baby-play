@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>あかちゃんあそびば 🎉</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  
+  body {
+    background: #0a0a1a;
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    font-family: 'Rounded Mplus 1c', 'M PLUS Rounded 1c', 'Kosugi Maru', sans-serif;
+    cursor: none;
+    user-select: none;
+  }
+
+  #canvas {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+
+  #hint {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,255,255,0.4);
+    font-size: clamp(12px, 2vw, 18px);
+    text-align: center;
+    pointer-events: none;
+    animation: pulse 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.3; }
+    50% { opacity: 0.7; }
+  }
+
+  .key-bubble {
+    position: fixed;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-weight: 900;
+    pointer-events: none;
+    animation: bubble-pop 0.9s cubic-bezier(0.23, 1.2, 0.42, 1) forwards;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+    box-shadow: 0 0 30px currentColor, inset 0 0 20px rgba(255,255,255,0.3);
+    border: 4px solid rgba(255,255,255,0.4);
+  }
+
+  @keyframes bubble-pop {
+    0%   { transform: translate(-50%, -50%) scale(0) rotate(0deg); opacity: 1; }
+    60%  { transform: translate(-50%, -50%) scale(1.1) rotate(20deg); opacity: 1; }
+    80%  { transform: translate(-50%, -50%) scale(0.95) rotate(-5deg); opacity: 1; }
+    100% { transform: translate(-50%, -50%) scale(1.3) rotate(10deg) translateY(-80px); opacity: 0; }
+  }
+
+  .emoji-burst {
+    position: fixed;
+    font-size: 3rem;
+    pointer-events: none;
+    animation: emoji-fly 1.2s ease-out forwards;
+  }
+
+  @keyframes emoji-fly {
+    0%   { transform: translate(0, 0) scale(0) rotate(0deg); opacity: 1; }
+    50%  { opacity: 1; transform: translate(var(--dx), var(--dy)) scale(1.5) rotate(var(--rot)); }
+    100% { transform: translate(calc(var(--dx) * 2), calc(var(--dy) * 2 + 80px)) scale(0.5) rotate(calc(var(--rot) * 2)); opacity: 0; }
+  }
+
+  .cursor-dot {
+    position: fixed;
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    transition: background 0.2s;
+    box-shadow: 0 0 15px currentColor;
+    z-index: 9999;
+    mix-blend-mode: screen;
+  }
+
+  .trail {
+    position: fixed;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: trail-fade 0.6s ease-out forwards;
+    mix-blend-mode: screen;
+  }
+
+  @keyframes trail-fade {
+    0%   { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+    100% { transform: translate(-50%, -50%) scale(0.1); opacity: 0; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+<div id="hint">🎹 キーボードをたたこう！　🖱️ マウスをうごかそう！</div>
+<div class="cursor-dot" id="cursorDot"></div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const cursorDot = document.getElementById('cursorDot');
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+window.addEventListener('resize', () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+});
+
+const colors = [
+  '#ff6b6b','#ffd93d','#6bcb77','#4d96ff','#ff6bcd',
+  '#ff9f43','#00d2d3','#ff6b9d','#a29bfe','#fd79a8',
+  '#fdcb6e','#55efc4','#74b9ff','#e17055','#00cec9'
+];
+
+const emojis = ['⭐','🌟','✨','🎉','🎊','🌈','❤️','💙','💚','💛','🧡','💜','🐱','🐶','🐸','🐼','🦋','🌸','🍎','🍊','🍋','🍉','🎈','🎶','🎵','💫','🌺','🦄','🐳','🦁','🌝','🍭','🍦','🎂'];
+
+const bigEmojis = ['🦄','🐉','🦊','🐬','🦋','🌈','🎡','🎠','🎪','🚀'];
+
+let mouseX = window.innerWidth / 2;
+let mouseY = window.innerHeight / 2;
+let hue = 0;
+let particles = [];
+let lastTrailTime = 0;
+
+// Particle system
+class Particle {
+  constructor(x, y, color) {
+    this.x = x;
+    this.y = y;
+    this.color = color;
+    this.vx = (Math.random() - 0.5) * 12;
+    this.vy = (Math.random() - 0.5) * 12 - 3;
+    this.life = 1;
+    this.decay = Math.random() * 0.02 + 0.015;
+    this.size = Math.random() * 12 + 4;
+    this.shape = Math.floor(Math.random() * 3); // 0=circle, 1=star, 2=square
+  }
+  update() {
+    this.x += this.vx;
+    this.y += this.vy;
+    this.vy += 0.3;
+    this.life -= this.decay;
+    this.size *= 0.97;
+  }
+  draw(ctx) {
+    ctx.save();
+    ctx.globalAlpha = this.life;
+    ctx.fillStyle = this.color;
+    ctx.translate(this.x, this.y);
+    if (this.shape === 0) {
+      ctx.beginPath();
+      ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.shape === 1) {
+      // star
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const angle = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+        const r = i % 2 === 0 ? this.size : this.size * 0.4;
+        ctx.lineTo(Math.cos(angle) * this.size, Math.sin(angle) * this.size);
+        const a2 = angle + (2 * Math.PI / 10);
+        ctx.lineTo(Math.cos(a2) * this.size * 0.4, Math.sin(a2) * this.size * 0.4);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size);
+    }
+    ctx.restore();
+  }
+}
+
+function spawnParticles(x, y, count = 20) {
+  const baseColor = colors[Math.floor(Math.random() * colors.length)];
+  for (let i = 0; i < count; i++) {
+    particles.push(new Particle(x, y, colors[Math.floor(Math.random() * colors.length)]));
+  }
+}
+
+function animate() {
+  ctx.fillStyle = 'rgba(10, 10, 26, 0.15)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  particles = particles.filter(p => p.life > 0);
+  particles.forEach(p => { p.update(); p.draw(ctx); });
+
+  requestAnimationFrame(animate);
+}
+animate();
+
+// Mouse move - draw trails
+document.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  hue = (hue + 3) % 360;
+  
+  const color = `hsl(${hue}, 100%, 60%)`;
+  cursorDot.style.background = color;
+  cursorDot.style.color = color;
+  cursorDot.style.left = mouseX + 'px';
+  cursorDot.style.top = mouseY + 'px';
+  
+  // Trail
+  const now = Date.now();
+  if (now - lastTrailTime > 30) {
+    lastTrailTime = now;
+    const trail = document.createElement('div');
+    trail.className = 'trail';
+    const size = Math.random() * 20 + 10;
+    trail.style.cssText = `
+      left: ${mouseX}px; top: ${mouseY}px;
+      width: ${size}px; height: ${size}px;
+      background: ${color};
+      box-shadow: 0 0 10px ${color};
+    `;
+    document.body.appendChild(trail);
+    setTimeout(() => trail.remove(), 600);
+    
+    // Occasional particles while moving
+    if (Math.random() < 0.3) {
+      spawnParticles(mouseX, mouseY, 3);
+    }
+  }
+});
+
+// Click - firework burst
+document.addEventListener('click', (e) => {
+  firework(e.clientX, e.clientY);
+});
+
+document.addEventListener('mousedown', (e) => {
+  firework(e.clientX, e.clientY);
+});
+
+function firework(x, y) {
+  spawnParticles(x, y, 40);
+  
+  // Emoji burst
+  const count = Math.floor(Math.random() * 4) + 3;
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('div');
+    el.className = 'emoji-burst';
+    el.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+    const angle = (i / count) * Math.PI * 2;
+    const dist = 80 + Math.random() * 60;
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.setProperty('--dx', Math.cos(angle) * dist + 'px');
+    el.style.setProperty('--dy', Math.sin(angle) * dist + 'px');
+    el.style.setProperty('--rot', (Math.random() * 360) + 'deg');
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1200);
+  }
+  
+  // Flash
+  const flash = document.createElement('div');
+  flash.style.cssText = `
+    position:fixed; left:0; top:0; width:100%; height:100%;
+    background: radial-gradient(circle at ${x}px ${y}px, rgba(255,255,255,0.15) 0%, transparent 60%);
+    pointer-events:none;
+    animation: flash-out 0.4s ease-out forwards;
+  `;
+  document.body.appendChild(flash);
+  setTimeout(() => flash.remove(), 400);
+  
+  // Sound
+  playSound(x, y);
+}
+
+// Keyboard - show key bubble
+document.addEventListener('keydown', (e) => {
+  e.preventDefault();
+  
+  const x = Math.random() * (window.innerWidth - 200) + 100;
+  const y = Math.random() * (window.innerHeight - 200) + 100;
+  const color = colors[Math.floor(Math.random() * colors.length)];
+  const size = Math.floor(Math.random() * 60) + 80;
+  
+  let label = e.key.toUpperCase();
+  if (label === ' ') label = '␣';
+  if (label.length > 3) label = '⌨';
+  
+  const bubble = document.createElement('div');
+  bubble.className = 'key-bubble';
+  bubble.textContent = label;
+  bubble.style.cssText = `
+    left: ${x}px; top: ${y}px;
+    width: ${size}px; height: ${size}px;
+    font-size: ${size * 0.4}px;
+    background: ${color}33;
+    color: ${color};
+  `;
+  document.body.appendChild(bubble);
+  setTimeout(() => bubble.remove(), 900);
+  
+  // Particles at bubble position
+  spawnParticles(x, y, 15);
+  
+  // Random big emoji sometimes
+  if (Math.random() < 0.3) {
+    const bigEl = document.createElement('div');
+    bigEl.style.cssText = `
+      position: fixed;
+      left: ${Math.random() * 80 + 10}%;
+      top: ${Math.random() * 80 + 10}%;
+      font-size: ${Math.random() * 80 + 80}px;
+      pointer-events: none;
+      animation: bubble-pop 1.2s ease-out forwards;
+      transform-origin: center;
+    `;
+    bigEl.textContent = bigEmojis[Math.floor(Math.random() * bigEmojis.length)];
+    document.body.appendChild(bigEl);
+    setTimeout(() => bigEl.remove(), 1200);
+  }
+  
+  playKeySound(e.keyCode);
+});
+
+// === Sound Engine ===
+let audioCtx;
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function playSound(x, y) {
+  try {
+    const ac = getAudio();
+    const notes = [261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25];
+    const note = notes[Math.floor(Math.random() * notes.length)];
+    
+    // Chord
+    [1, 1.25, 1.5].forEach((ratio, i) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.type = ['sine','triangle','sawtooth'][Math.floor(Math.random()*3)];
+      osc.frequency.setValueAtTime(note * ratio, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(note * ratio * 0.8, ac.currentTime + 0.3);
+      gain.gain.setValueAtTime(0.15, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.5);
+      osc.start(ac.currentTime);
+      osc.stop(ac.currentTime + 0.5);
+    });
+  } catch(e) {}
+}
+
+const keyNoteMap = {};
+function playKeySound(keyCode) {
+  try {
+    const ac = getAudio();
+    // Map key to musical note
+    const baseFreq = 220 + (keyCode % 20) * 20;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    const filter = ac.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1500;
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ac.destination);
+    osc.type = ['square','sawtooth','triangle','sine'][keyCode % 4];
+    osc.frequency.setValueAtTime(baseFreq, ac.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, ac.currentTime + 0.2);
+    gain.gain.setValueAtTime(0.2, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.4);
+    osc.start(ac.currentTime);
+    osc.stop(ac.currentTime + 0.4);
+  } catch(e) {}
+}
+
+// Background color pulse on any interaction
+function pulseBackground(color) {
+  document.body.style.background = color + '22';
+  setTimeout(() => document.body.style.background = '#0a0a1a', 300);
+}
+
+document.addEventListener('keydown', () => {
+  pulseBackground(colors[Math.floor(Math.random() * colors.length)]);
+});
+document.addEventListener('click', () => {
+  pulseBackground(colors[Math.floor(Math.random() * colors.length)]);
+});
+
+// CSS animation for flash
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes flash-out {
+    0% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+`;
+document.head.appendChild(style);
+
+// Show hint briefly, then fade
+setTimeout(() => {
+  document.getElementById('hint').style.opacity = '0';
+  document.getElementById('hint').style.transition = 'opacity 2s';
+}, 5000);
+</script>
+</body>
+</html>
